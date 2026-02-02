@@ -1,0 +1,9 @@
+# Core Dependencies
+PyGObject
+python-mpv
+yt-dlp
+musicbrainzngs
+requests
+
+# Windows Specific (optional but recommended for Media Controls)
+# winsdk; sys_platform == 'win32'

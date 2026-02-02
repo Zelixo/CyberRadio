@@ -7,7 +7,12 @@ AZURACAST_API_URL = os.getenv("CYBER_AZURACAST_API", "https://radio.zelixo.net/a
 # File Paths
 # We'll default to looking in the current directory for now, but in a real install
 # these might need to be in ~/.config/CyberRadio/
-FAVORITES_FILE = os.path.expanduser("~/.config/CyberRadio/favorites.json")
+if os.name == 'nt':
+    config_dir = os.path.join(os.environ.get('APPDATA', os.path.expanduser("~")), "CyberRadio")
+else:
+    config_dir = os.path.expanduser("~/.config/CyberRadio")
+
+FAVORITES_FILE = os.path.join(config_dir, "favorites.json")
 if not os.path.exists(os.path.dirname(FAVORITES_FILE)):
     # Fallback to local if config dir doesn't exist yet, or maybe create it?
     # For now let's keep the original behavior of "current dir" if we want simple portable,

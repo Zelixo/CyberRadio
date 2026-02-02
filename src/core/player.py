@@ -25,6 +25,7 @@ class AudioPlayer:
 
         self.mpv.observe_property('media-title', self._handle_metadata)
         self.mpv.observe_property('icy-title', self._handle_metadata)
+        self.recording_path = None
 
     def _mpv_log(self, level, prefix, text):
         if "Linearizing discontinuity" in text:
@@ -65,6 +66,31 @@ class AudioPlayer:
 
     def get_is_paused(self):
         return self.mpv.pause if hasattr(self.mpv, 'pause') else False
+
+    def start_recording(self, path):
+        """Starts recording the current stream to the specified path."""
+        try:
+            logger.info(f"Starting recording to: {path}")
+            self.mpv['stream-record'] = path
+            self.recording_path = path
+            return True
+        except Exception as e:
+            logger.error(f"Failed to start recording: {e}")
+            return False
+
+    def stop_recording(self):
+        """Stops the current recording."""
+        try:
+            logger.info("Stopping recording")
+            self.mpv['stream-record'] = None
+            self.recording_path = None
+            return True
+        except Exception as e:
+            logger.error(f"Failed to stop recording: {e}")
+            return False
+
+    def is_recording(self):
+        return self.recording_path is not None
 
     def _handle_metadata(self, _name, value):
         if value:

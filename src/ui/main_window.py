@@ -3,6 +3,7 @@ import threading
 import json
 import os
 import time
+import sys
 from gi.repository import Gtk, Adw, GLib, Gio, Gdk
 
 from src.config import FAVORITES_FILE, DEFAULT_STATIONS
@@ -14,6 +15,11 @@ from src.core.recognition import SongRecognizer
 from src.ui.visuals import VectorCat, SpectrumVisualizer
 from src.core.ipc import IPCHandler
 from src.core.mpris import MPRISServer
+try:
+    from src.core.smtc import SMTCServer
+except ImportError:
+    SMTCServer = None
+
 from src.ui.dialogs import AddStationDialog, IdentifiedSongsDialog
 from src.ui.utils import load_image_into, clean_metadata_title, update_now_playing_file
 
@@ -285,7 +291,11 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.ipc_handler = IPCHandler(self)
         self.ipc_handler.create_socket()
-        self.mpris_server = MPRISServer(self)
+        
+        if sys.platform == "linux":
+            self.mpris_server = MPRISServer(self)
+        elif sys.platform == "win32" and SMTCServer:
+            self.smtc_server = SMTCServer(self)
 
         GLib.timeout_add_seconds(5, self._poll_tick)
         GLib.timeout_add(30, self._update_visualizer_loop)
@@ -376,6 +386,9 @@ class MainWindow(Adw.ApplicationWindow):
         if hasattr(self, 'mpris_server'):
             self.mpris_server.update_metadata()
             self.mpris_server.update_playback_status()
+        elif hasattr(self, 'smtc_server'):
+            self.smtc_server.update_metadata()
+            self.smtc_server.update_playback_status()
 
 
     # --- LIST/GRID LOGIC ---
@@ -559,6 +572,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         if hasattr(self, 'mpris_server'):
             self.mpris_server.update_metadata()
+        elif hasattr(self, 'smtc_server'):
+            self.smtc_server.update_metadata()
 
 
         # Schedule the UI to revert back after 10 seconds
@@ -575,6 +590,8 @@ class MainWindow(Adw.ApplicationWindow):
         
         if hasattr(self, 'mpris_server'):
             self.mpris_server.update_metadata()
+        elif hasattr(self, 'smtc_server'):
+            self.smtc_server.update_metadata()
 
         return False # Important: return False to stop the timer from repeating
 
@@ -625,6 +642,8 @@ class MainWindow(Adw.ApplicationWindow):
             update_now_playing_file(cleaned_name)
             if hasattr(self, 'mpris_server'):
                 self.mpris_server.update_metadata()
+            elif hasattr(self, 'smtc_server'):
+                self.smtc_server.update_metadata()
             # Trigger dynamic art lookup
             threading.Thread(target=self._update_dynamic_art, args=(cleaned_name,), daemon=True).start()
 
@@ -634,6 +653,8 @@ class MainWindow(Adw.ApplicationWindow):
              GLib.idle_add(load_image_into, art_url, self.art_picture, self._loaded_textures, 200)
              if hasattr(self, 'mpris_server'):
                  GLib.idle_add(self.mpris_server.update_metadata)
+             elif hasattr(self, 'smtc_server'):
+                 GLib.idle_add(self.smtc_server.update_metadata)
         else:
              # Fallback to station logo if no art found for this track
              if self.current_station_data:
@@ -705,6 +726,8 @@ class MainWindow(Adw.ApplicationWindow):
                 "org.mpris.MediaPlayer2.Player",
                 {"Volume": GLib.Variant("d", scale.get_value() / 100.0)}
             )
+        elif hasattr(self, 'smtc_server'):
+            self.smtc_server.update_playback_status() # SMTC doesn't handle volume the same way easily
 
     def on_add_custom_clicked(self, btn):
         AddStationDialog(self, self.add_custom_station).present()
@@ -740,6 +763,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.status_label.set_label("Paused" if paused else "Streaming")
             if hasattr(self, 'mpris_server'):
                 self.mpris_server.update_playback_status()
+            elif hasattr(self, 'smtc_server'):
+                self.smtc_server.update_playback_status()
 
     # Polling logic
     def _poll_tick(self):
@@ -827,6 +852,8 @@ class MainWindow(Adw.ApplicationWindow):
              update_now_playing_file(song_text)
              if hasattr(self, 'mpris_server'):
                  self.mpris_server.update_metadata()
+             elif hasattr(self, 'smtc_server'):
+                 self.smtc_server.update_metadata()
         if self.current_station_data and self.current_station_data.get('url_resolved') == stream_url:
             target_art = art_url
             if not target_art:
@@ -844,11 +871,15 @@ class MainWindow(Adw.ApplicationWindow):
             self.record_btn.set_label("")
             self.record_btn.remove_css_class("recording-active")
             self.status_label.set_label("Streaming")
-            self._show_toast("Recording saved to ~/Music/CyberRadio/")
-            self._send_notification("Recording Stopped", "Stream saved to ~/Music/CyberRadio/")
+            self._show_toast(f"Recording saved to {os.path.expanduser('~/Music/CyberRadio')}")
+            self._send_notification("Recording Stopped", f"Stream saved to {os.path.expanduser('~/Music/CyberRadio')}")
         else:
             # Ensure directory exists
             rec_dir = os.path.expanduser("~/Music/CyberRadio")
+            if sys.platform == "win32":
+                 # On Windows, ~/Music usually works with expanduser but let's be safe
+                 rec_dir = os.path.join(os.environ['USERPROFILE'], 'Music', 'CyberRadio')
+            
             os.makedirs(rec_dir, exist_ok=True)
             
             # Generate filename
@@ -930,5 +961,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.play_btn.set_label("")
             if hasattr(self, 'mpris_server'):
                 self.mpris_server.update_playback_status()
+            elif hasattr(self, 'smtc_server'):
+                self.smtc_server.update_playback_status()
         self._show_toast("Sleep timer: Stopping playback")
         return False

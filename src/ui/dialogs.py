@@ -3,11 +3,14 @@ import shutil
 import webbrowser
 from gi.repository import Gtk, Adw, Gio, GObject
 
+from src.ui.utils import load_image_into
+
 class IdentifiedSongsDialog(Adw.Window):
     def __init__(self, parent_window, identified_songs):
         super().__init__(modal=True, transient_for=parent_window)
         self.set_title("Identified Songs")
-        self.set_default_size(500, 400)
+        self.set_default_size(500, 500)
+        self.add_css_class("cyber-window")
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         box.set_margin_top(20)
@@ -44,8 +47,22 @@ class IdentifiedSongsDialog(Adw.Window):
     def _create_song_row(self, song):
         row = Adw.ActionRow(title=song.get('title', 'Unknown'), subtitle=song.get('artist', 'Unknown'))
         
+        # Add Art Thumbnail
+        art_picture = Gtk.Picture()
+        art_picture.set_content_fit(Gtk.ContentFit.COVER)
+        art_picture.set_size_request(48, 48)
+        art_picture.add_css_class("art-frame-mini")
+        
+        art_url = song.get('art_url')
+        if art_url:
+            load_image_into(art_url, art_picture, {})
+        else:
+            art_picture.set_filename("assets/icon.png") # Fallback to app icon
+            
+        row.add_prefix(art_picture)
+        
         if song.get('musicbrainz_url'):
-            btn = Gtk.Button(icon_name="info-symbolic")
+            btn = Gtk.Button(label="󰎈") # Nerd Font Music Icon
             btn.set_tooltip_text("Open in MusicBrainz")
             btn.add_css_class("flat")
             btn.connect("clicked", lambda b, url=song.get('musicbrainz_url'): webbrowser.open_new_tab(url))

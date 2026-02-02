@@ -99,11 +99,17 @@ def _set_texture(widget, texture):
 def update_now_playing_file(text):
     """Writes the now playing text to a file for external consumption (e.g., Waybar)."""
     try:
-        config_dir = os.path.expanduser("~/.config/CyberRadio")
+        if os.name == 'nt':
+            config_dir = os.path.join(os.environ.get('APPDATA', os.path.expanduser("~")), "CyberRadio")
+        else:
+            config_dir = os.path.expanduser("~/.config/CyberRadio")
         os.makedirs(config_dir, exist_ok=True)
         file_path = os.path.join(config_dir, "now_playing.txt")
         
-        with open(file_path, "w") as f:
+        # Use a temporary file and rename it to ensure atomic write
+        temp_path = file_path + ".tmp"
+        with open(temp_path, "w") as f:
             f.write(text)
+        os.replace(temp_path, file_path)
     except Exception as e:
         logger.error(f"Failed to write now playing file: {e}")
