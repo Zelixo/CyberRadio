@@ -2,6 +2,7 @@ import logging
 import threading
 import json
 import os
+import time
 from gi.repository import Gtk, Adw, GLib, Gio, Gdk
 
 from src.config import FAVORITES_FILE, DEFAULT_STATIONS
@@ -10,8 +11,9 @@ from src.core.api import search_stations, fetch_azuracast_nowplaying
 from src.core.metadata import fetch_album_art
 from src.core.musicbrainz import get_musicbrainz_url
 from src.core.recognition import SongRecognizer
-from src.ui.visuals import VectorCat
+from src.ui.visuals import VectorCat, SpectrumVisualizer
 from src.core.ipc import IPCHandler
+from src.core.mpris import MPRISServer
 from src.ui.dialogs import AddStationDialog, IdentifiedSongsDialog
 from src.ui.utils import load_image_into, clean_metadata_title, update_now_playing_file
 
@@ -35,6 +37,8 @@ class MainWindow(Adw.ApplicationWindow):
         self._loaded_textures = {}
         self.recognizer = SongRecognizer()
         self.identified_songs = []
+        self._sleep_timer_id = None
+        self._sleep_timer_end = 0
 
         # --- TOAST OVERLAY ---
         self.toast_overlay = Adw.ToastOverlay()
@@ -50,7 +54,7 @@ class MainWindow(Adw.ApplicationWindow):
         # ==========================
         self.sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.sidebar.add_css_class("sidebar-box")
-        self.sidebar.set_size_request(320, -1) # Wider sidebar for bigger cards
+        self.sidebar.set_size_request(320, -1) # Locked width preference
         self.sidebar.set_hexpand(False)
         self.sidebar.set_vexpand(True) # Maximize height
         main_box.append(self.sidebar)
@@ -136,30 +140,67 @@ class MainWindow(Adw.ApplicationWindow):
         self.status_label.set_halign(Gtk.Align.START)
         top_bar.append(self.status_label)
 
-        rec_btn = Gtk.Button(label="") # F0C2 (Cloud/Identified)
-        rec_btn.add_css_class("flat")
-        rec_btn.set_tooltip_text("Show Identified Songs")
-        rec_btn.connect("clicked", self.on_show_identified_songs)
-        top_bar.append(rec_btn)
+        # Sleep Timer Button
+        self.sleep_btn = Gtk.Button(label="󰔛") # F051B (Timer)
+        self.sleep_btn.add_css_class("flat")
+        self.sleep_btn.set_tooltip_text("Sleep Timer")
+        self.sleep_btn.connect("clicked", self.on_sleep_clicked)
+        top_bar.append(self.sleep_btn)
+
+        # Record Button
+        self.record_btn = Gtk.Button(label="") # F111 (Circle)
+        self.record_btn.add_css_class("flat")
+        self.record_btn.set_tooltip_text("Start Recording")
+        self.record_btn.connect("clicked", self.on_record_clicked)
+        top_bar.append(self.record_btn)
+
+        # Identified Songs Button
+        identified_btn = Gtk.Button(label="") # F0C2 (Cloud/Identified)
+        identified_btn.add_css_class("flat")
+        identified_btn.set_tooltip_text("Show Identified Songs")
+        identified_btn.connect("clicked", self.on_show_identified_songs)
+        top_bar.append(identified_btn)
 
         self.player_box.append(top_bar)
 
-        # --- Visuals (Vector Cat) ---
+        # --- Center Stage Overlay ---
+        center_stage = Gtk.Overlay()
+        center_stage.set_vexpand(True)
+        center_stage.set_hexpand(True)
+        self.player_box.append(center_stage)
+
+        # 1. Background Visualizer (Spectrum)
+        self.spectrum = SpectrumVisualizer(bars=32)
+        self.spectrum.set_valign(Gtk.Align.END)
+        self.spectrum.set_margin_bottom(20)
+        self.spectrum.set_opacity(0.4)
+        center_stage.set_child(self.spectrum)
+
+        # 2. Main Visual (Vector Cat)
         self.vector_cat = VectorCat()
-        self.vector_cat.set_content_height(120) # Compact height
-        self.vector_cat.set_vexpand(True) # Take available space but don't force scroll
-        self.player_box.append(self.vector_cat)
+        self.vector_cat.set_valign(Gtk.Align.END)
+        self.vector_cat.set_margin_bottom(5) # Sit on the ledge
+        self.vector_cat.set_hexpand(True)
+        self.vector_cat.set_vexpand(True)
+        center_stage.add_overlay(self.vector_cat)
 
-        # --- Track Info & Art (Horizontal Layout) ---
-        info_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
-        info_row.set_margin_top(10)
-        info_row.set_margin_bottom(15)
-        info_row.set_halign(Gtk.Align.FILL)
-
+        # 3. Track Info (Top Overlay)
+        info_overlay = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=25)
+        info_overlay.set_valign(Gtk.Align.START)
+        info_overlay.set_halign(Gtk.Align.FILL)
+        info_overlay.set_hexpand(True)
+        info_overlay.set_margin_top(20)
+        info_overlay.set_margin_start(20)
+        info_overlay.set_margin_end(20)
+        info_overlay.add_css_class("floating-track-info")
+        
         # Art (Thumbnail)
         self.art_picture = Gtk.Picture()
         self.art_picture.set_content_fit(Gtk.ContentFit.COVER)
-        self.art_picture.set_size_request(64, 64)
+        self.art_picture.set_size_request(120, 120)
+        self.art_picture.set_can_shrink(True)
+        self.art_picture.set_hexpand(False)
+        self.art_picture.set_vexpand(False)
         
         # Art Button wrapper
         self.art_btn = Gtk.Button()
@@ -169,33 +210,42 @@ class MainWindow(Adw.ApplicationWindow):
         self.art_btn.connect("clicked", self.on_recognize_clicked)
         
         art_frame = Gtk.Frame()
-        art_frame.add_css_class("art-frame") # We'll style this to be round/pill
+        art_frame.add_css_class("art-frame")
         art_frame.set_child(self.art_btn)
-        info_row.append(art_frame)
+        info_overlay.append(art_frame)
 
         # Text Info
-        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        text_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text_box.set_valign(Gtk.Align.CENTER)
+        text_box.set_hexpand(True)
         
         self.track_label = Gtk.Label(label="Select Station")
-        self.track_label.add_css_class("track-title")
+        self.track_label.add_css_class("track-title-hero")
         self.track_label.set_halign(Gtk.Align.START)
-        self.track_label.set_ellipsize(3) # Ellipsize at end
-        self.track_label.set_max_width_chars(25)
+        self.track_label.set_wrap(True)
+        self.track_label.set_lines(2)
+        self.track_label.set_ellipsize(3) # Pango.EllipsizeMode.END
+        self.track_label.set_hexpand(True)
         text_box.append(self.track_label)
 
         self.station_label = Gtk.Label(label="Ready")
-        self.station_label.add_css_class("station-name")
+        self.station_label.add_css_class("station-name-compact")
         self.station_label.set_halign(Gtk.Align.START)
+        self.station_label.set_wrap(True)
+        self.station_label.set_lines(1)
+        self.station_label.set_ellipsize(3)
+        self.station_label.set_hexpand(True)
         text_box.append(self.station_label)
 
-        info_row.append(text_box)
-        self.player_box.append(info_row)
+        info_overlay.append(text_box)
+        center_stage.add_overlay(info_overlay)
 
         # --- Controls (Bottom Row) ---
         controls_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=15)
         controls_row.set_halign(Gtk.Align.FILL)
         controls_row.set_valign(Gtk.Align.END)
+        controls_row.set_margin_top(15)
+        controls_row.set_margin_bottom(5)
 
         # Volume
         vol_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
@@ -235,6 +285,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.ipc_handler = IPCHandler(self)
         self.ipc_handler.create_socket()
+        self.mpris_server = MPRISServer(self)
 
         GLib.timeout_add_seconds(5, self._poll_tick)
         GLib.timeout_add(30, self._update_visualizer_loop)
@@ -288,6 +339,7 @@ class MainWindow(Adw.ApplicationWindow):
             state = "idle"
 
         self.vector_cat.update(state)
+        self.spectrum.update(is_playing)
         return True
 
     # --- PLAYER LOGIC ---
@@ -301,14 +353,18 @@ class MainWindow(Adw.ApplicationWindow):
         if self.current_station_data and self.current_station_data.get('url_resolved') == url:
              return
 
+        self.vector_cat.mood = "surprised"
+        self.vector_cat.surprise_timer = 40
+
         self.current_station_data = station_data
         self.is_azuracast = "radio.zelixo.net" in url
 
         logger.info(f"Tuning into: {url}")
         self.station_label.set_label(name)
         self.track_label.set_label("Connecting...")
+        self.status_label.set_label("Connecting")
 
-        load_image_into(favicon, self.art_picture, self._loaded_textures)
+        load_image_into(favicon, self.art_picture, self._loaded_textures, size=200)
 
         self.player.play(url)
         self.play_btn.set_label("") # Pause F04C
@@ -317,15 +373,10 @@ class MainWindow(Adw.ApplicationWindow):
              self.track_label.set_label("Loading metadata...")
 
         self.check_is_favorite(url)
+        if hasattr(self, 'mpris_server'):
+            self.mpris_server.update_metadata()
+            self.mpris_server.update_playback_status()
 
-    def apply_azuracast_update(self, song_text, art_url, stream_url):
-        if song_text:
-             self.track_label.set_label(song_text)
-        if self.current_station_data and self.current_station_data.get('url_resolved') == stream_url:
-            target_art = art_url
-            if not target_art:
-                target_art = self.current_station_data.get('favicon')
-            load_image_into(target_art, self.art_picture, self._loaded_textures)
 
     # --- LIST/GRID LOGIC ---
     def _populate_grid(self, stations):
@@ -340,14 +391,14 @@ class MainWindow(Adw.ApplicationWindow):
 
         for station in page_items:
             # Card Container
-            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2) # Tighter spacing
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             card.add_css_class("station-card")
-            card.set_size_request(140, 190) # Fixed W & H to lock layout
+            card.set_size_request(140, 190) # Restore original card size
             
             # Icon
             icon = Gtk.Image()
             icon.add_css_class("station-icon")
-            icon.set_pixel_size(100) # Slightly smaller to give room for big text
+            icon.set_pixel_size(100) # Restore original icon size
             favicon = station.get("favicon")
             if favicon:
                 load_image_into(favicon, icon, self._loaded_textures, size=100)
@@ -355,16 +406,17 @@ class MainWindow(Adw.ApplicationWindow):
                 icon.set_from_icon_name("audio-x-generic-symbolic")
             card.append(icon)
 
-            # Label (Vertical Stack)
+            # Label (Dynamic Wrapping for 320px sidebar)
             raw_name = station.get("name", "Unknown")
-            stacked_name = raw_name.replace(" ", "\n")
-            
-            lbl = Gtk.Label(label=stacked_name)
+            lbl = Gtk.Label(label=raw_name)
             lbl.add_css_class("station-label")
             lbl.set_justify(Gtk.Justification.CENTER)
             lbl.set_wrap(True)
-            lbl.set_ellipsize(3) # Pango.EllipsizeMode.END
-            lbl.set_max_width_chars(8) # Force constraint
+            from gi.repository import Pango
+            lbl.set_wrap_mode(Pango.WrapMode.WORD) # Wrap on words first
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_lines(2) # Show up to 2 lines
+            lbl.set_max_width_chars(15) # Better constraint for 140px cards
             card.append(lbl)
 
             # Click Controller
@@ -453,7 +505,9 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._show_toast("Listening (approx. 10s)...")
         # Visual feedback
-        self.track_label.set_label("Scanning...")
+        self.track_label.set_label("Listening...")
+        self.status_label.set_label("IDENTIFYING")
+        self.art_picture.add_css_class("scanning-art")
         
         url = self.current_station_data.get('url_resolved') or self.current_station_data.get('url')
         threading.Thread(target=self._perform_recognition, args=(url,), daemon=True).start()
@@ -465,6 +519,7 @@ class MainWindow(Adw.ApplicationWindow):
     def _on_recognition_complete(self, result):
         if not result:
             self._show_toast("Could not identify song.")
+            self.art_picture.remove_css_class("scanning-art")
             # Restore unknown state or previous
             if self.current_station_data:
                  self.track_label.set_text(self.current_station_data.get('name', 'Unknown'))
@@ -474,6 +529,7 @@ class MainWindow(Adw.ApplicationWindow):
              self._show_toast(result["error"])
              if self.current_station_data:
                  self.track_label.set_text(self.current_station_data.get('name', 'Unknown'))
+             self.art_picture.remove_css_class("scanning-art")
              return
 
         title = result.get('title', 'Unknown')
@@ -481,6 +537,7 @@ class MainWindow(Adw.ApplicationWindow):
         art_url = result.get('art_url')
 
         self._show_toast(f"Found: {artist} - {title}")
+        self.art_picture.remove_css_class("scanning-art")
 
         # Get MusicBrainz URL in a separate thread to not block the UI
         threading.Thread(target=self._add_identified_song, args=(title, artist, art_url), daemon=True).start()
@@ -495,7 +552,13 @@ class MainWindow(Adw.ApplicationWindow):
         self.track_label.set_text(title) 
         self.station_label.set_text(artist)
         if art_url:
-            load_image_into(art_url, self.art_picture, self._loaded_textures)
+            load_image_into(art_url, self.art_picture, self._loaded_textures, size=200)
+        
+        self.vector_cat.mood = "happy"
+        self.vector_cat.surprise_timer = 30
+
+        if hasattr(self, 'mpris_server'):
+            self.mpris_server.update_metadata()
 
 
         # Schedule the UI to revert back after 10 seconds
@@ -509,6 +572,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.station_label.set_text(self.original_station_label)
         if hasattr(self, 'original_art_paintable'):
             self.art_picture.set_paintable(self.original_art_paintable)
+        
+        if hasattr(self, 'mpris_server'):
+            self.mpris_server.update_metadata()
+
         return False # Important: return False to stop the timer from repeating
 
 
@@ -543,20 +610,35 @@ class MainWindow(Adw.ApplicationWindow):
     def on_mpv_metadata(self, track_name):
         if not self.is_azuracast:
             cleaned_name = clean_metadata_title(track_name)
-            self.track_label.set_label(cleaned_name)
+            
+            # Split Artist - Song if possible
+            if " - " in cleaned_name:
+                artist, song = cleaned_name.split(" - ", 1)
+                self.track_label.set_label(song)
+                self.station_label.set_label(artist)
+            else:
+                self.track_label.set_label(cleaned_name)
+                if self.current_station_data:
+                    self.station_label.set_label(self.current_station_data.get('name', ''))
+
+            self.status_label.set_label("Streaming")
             update_now_playing_file(cleaned_name)
+            if hasattr(self, 'mpris_server'):
+                self.mpris_server.update_metadata()
             # Trigger dynamic art lookup
             threading.Thread(target=self._update_dynamic_art, args=(cleaned_name,), daemon=True).start()
 
     def _update_dynamic_art(self, track_name):
         art_url = fetch_album_art(track_name)
         if art_url:
-             GLib.idle_add(load_image_into, art_url, self.art_picture, self._loaded_textures)
+             GLib.idle_add(load_image_into, art_url, self.art_picture, self._loaded_textures, 200)
+             if hasattr(self, 'mpris_server'):
+                 GLib.idle_add(self.mpris_server.update_metadata)
         else:
              # Fallback to station logo if no art found for this track
              if self.current_station_data:
                  logo = self.current_station_data.get('favicon')
-                 GLib.idle_add(load_image_into, logo, self.art_picture, self._loaded_textures)
+                 GLib.idle_add(load_image_into, logo, self.art_picture, self._loaded_textures, 200)
 
     def on_station_selected(self, box, row):
         if row and row.get_child().station_data:
@@ -617,6 +699,12 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_volume_changed(self, scale):
         self.player.set_volume(scale.get_value())
+        if hasattr(self, 'mpris_server'):
+            # Emit properties changed for Volume
+            self.mpris_server._emit_properties_changed(
+                "org.mpris.MediaPlayer2.Player",
+                {"Volume": GLib.Variant("d", scale.get_value() / 100.0)}
+            )
 
     def on_add_custom_clicked(self, btn):
         AddStationDialog(self, self.add_custom_station).present()
@@ -642,14 +730,16 @@ class MainWindow(Adw.ApplicationWindow):
         if self.current_station_data and old_data and self.current_station_data.get('url_resolved') == old_data.get('url_resolved'):
             self.current_station_data = data
             self.station_label.set_label(data.get('name'))
-            load_image_into(data.get('favicon'), self.art_picture, self._loaded_textures)
+            load_image_into(data.get('favicon'), self.art_picture, self._loaded_textures, size=200)
 
     def toggle_play(self):
         if self.current_station_data:
+            self.player.pause()
             paused = self.player.get_is_paused()
-            if paused: self.player.pause()
-            else: self.player.pause()
-            self.play_btn.set_label("" if paused else "") # F04C (Pause) if playing, F04B (Play) if paused
+            self.play_btn.set_label("" if paused else "") # F04C (Pause) if playing, F04B (Play) if paused
+            self.status_label.set_label("Paused" if paused else "Streaming")
+            if hasattr(self, 'mpris_server'):
+                self.mpris_server.update_playback_status()
 
     # Polling logic
     def _poll_tick(self):
@@ -723,11 +813,122 @@ class MainWindow(Adw.ApplicationWindow):
     def apply_azuracast_update(self, song_text, art_url, stream_url):
         logger.debug(f"[apply_azuracast_update] Received text='{song_text}', art='{art_url}' for stream='{stream_url}'")
         if song_text:
-             self.track_label.set_label(song_text)
+             # Split Artist - Song if possible
+             if " - " in song_text:
+                 artist, song = song_text.split(" - ", 1)
+                 self.track_label.set_label(song)
+                 self.station_label.set_label(artist)
+             else:
+                 self.track_label.set_label(song_text)
+                 if self.current_station_data:
+                     self.station_label.set_label(self.current_station_data.get('name', ''))
+
+             self.status_label.set_label("Streaming")
              update_now_playing_file(song_text)
+             if hasattr(self, 'mpris_server'):
+                 self.mpris_server.update_metadata()
         if self.current_station_data and self.current_station_data.get('url_resolved') == stream_url:
             target_art = art_url
             if not target_art:
                 target_art = self.current_station_data.get('favicon')
             logger.debug(f"[apply_azuracast_update] Loading album art from '{target_art}'")
-            load_image_into(target_art, self.art_picture, self._loaded_textures)
+            load_image_into(target_art, self.art_picture, self._loaded_textures, size=200)
+
+    def on_record_clicked(self, btn):
+        if not self.current_station_data:
+            self._show_toast("Play a station first!")
+            return
+
+        if self.player.is_recording():
+            self.player.stop_recording()
+            self.record_btn.set_label("")
+            self.record_btn.remove_css_class("recording-active")
+            self.status_label.set_label("Streaming")
+            self._show_toast("Recording saved to ~/Music/CyberRadio/")
+            self._send_notification("Recording Stopped", "Stream saved to ~/Music/CyberRadio/")
+        else:
+            # Ensure directory exists
+            rec_dir = os.path.expanduser("~/Music/CyberRadio")
+            os.makedirs(rec_dir, exist_ok=True)
+            
+            # Generate filename
+            station_name = self.current_station_data.get('name', 'Station').replace(" ", "_")
+            timestamp = GLib.DateTime.new_now_local().format("%Y%m%d_%H%M%S")
+            filename = f"{station_name}_{timestamp}.mp3"
+            full_path = os.path.join(rec_dir, filename)
+            
+            if self.player.start_recording(full_path):
+                self.record_btn.set_label("") # F28C (Square-ish stop)
+                self.record_btn.add_css_class("recording-active")
+                self.status_label.set_label("🔴 RECORDING")
+                self._show_toast(f"Recording: {filename}")
+                self._send_notification("Recording Started", f"Saving to {filename}")
+            else:
+                self._show_toast("Failed to start recording")
+
+    def _send_notification(self, title, body):
+        notification = Gio.Notification.new(title)
+        notification.set_body(body)
+        notification.set_icon(Gio.ThemedIcon.new("audio-x-generic"))
+        self.get_application().send_notification("cyber-radio-record", notification)
+
+    def on_sleep_clicked(self, btn):
+        popover = Gtk.Popover()
+        popover.set_parent(btn)
+        
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        box.set_margin_all(10)
+        
+        title = Gtk.Label(label="Sleep Timer")
+        title.add_css_class("title-4")
+        box.append(title)
+
+        if self._sleep_timer_id:
+            remaining = int((self._sleep_timer_end - time.time()) / 60)
+            if remaining < 1: remaining = 1
+            
+            rem_label = Gtk.Label(label=f"{remaining} mins remaining")
+            rem_label.add_css_class("dim-label")
+            box.append(rem_label)
+
+            cancel_btn = Gtk.Button(label="Cancel Timer")
+            cancel_btn.add_css_class("destructive-action")
+            cancel_btn.connect("clicked", lambda b: (self._cancel_sleep_timer(), popover.popdown()))
+            box.append(cancel_btn)
+        else:
+            for mins in [15, 30, 45, 60]:
+                t_btn = Gtk.Button(label=f"{mins} Minutes")
+                t_btn.add_css_class("flat")
+                t_btn.connect("clicked", lambda b, m=mins: (self._set_sleep_timer(m), popover.popdown()))
+                box.append(t_btn)
+        
+        popover.set_child(box)
+        popover.popup()
+
+    def _set_sleep_timer(self, minutes):
+        self._cancel_sleep_timer()
+        self._sleep_timer_id = GLib.timeout_add_seconds(minutes * 60, self._on_sleep_timeout)
+        self._sleep_timer_end = time.time() + (minutes * 60)
+        self.sleep_btn.add_css_class("timer-active")
+        self._show_toast(f"Sleep timer set for {minutes} minutes")
+
+    def _cancel_sleep_timer(self):
+        if self._sleep_timer_id:
+            GLib.source_remove(self._sleep_timer_id)
+            self._sleep_timer_id = None
+            self._sleep_timer_end = 0
+            self.sleep_btn.remove_css_class("timer-active")
+            self._show_toast("Sleep timer cancelled")
+
+    def _on_sleep_timeout(self):
+        self._sleep_timer_id = None
+        self._sleep_timer_end = 0
+        self.sleep_btn.remove_css_class("timer-active")
+        logger.info("Sleep timer timeout. Stopping playback.")
+        if self.player:
+            self.player.stop()
+            self.play_btn.set_label("")
+            if hasattr(self, 'mpris_server'):
+                self.mpris_server.update_playback_status()
+        self._show_toast("Sleep timer: Stopping playback")
+        return False

@@ -9,40 +9,39 @@ window.background {
 }
 
 .cyber-window {
-    background-color: rgba(30, 30, 46, 0.4); /* Extremely transparent base */
+    background-color: rgba(30, 30, 46, 0.4);
     color: #cdd6f4;
     border-radius: 16px;
 }
 
-/* HeaderBar - Floating & Minimal */
+/* Glassmorphism Containers */
+.sidebar-box, .player-container {
+    background-color: rgba(30, 30, 46, 0.6);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    margin: 10px;
+    padding: 15px;
+}
+
+/* Sidebar - Specific Adjustments */
+.sidebar-box {
+    margin-right: 5px;
+    min-width: 320px;
+}
+
+/* Player - Specific Adjustments */
+.player-container {
+    margin-left: 5px;
+    background: linear-gradient(160deg, rgba(30, 30, 46, 0.7) 0%, rgba(24, 24, 37, 0.8) 100%);
+}
+
+/* HeaderBar */
 headerbar {
-    min-height: 0px; /* Hide default headerbar if possible or make minimal */
+    min-height: 0px;
     padding: 0;
     margin: 0;
     background: transparent;
     border: none;
-    box-shadow: none;
-}
-headerbar windowhandle {
-    background: transparent;
-}
-
-/* Sidebar - Floating Card */
-.sidebar-box {
-    background-color: rgba(24, 24, 37, 0.7); /* Mantle */
-    border: 1px solid rgba(49, 50, 68, 0.5); /* Surface0 */
-    border-radius: 16px;
-    margin: 10px 5px 10px 10px; /* Gap layout */
-    padding: 10px;
-}
-
-/* Player - Floating Card */
-.player-container {
-    background: linear-gradient(160deg, rgba(30, 30, 46, 0.85) 0%, rgba(24, 24, 37, 0.9) 100%);
-    border: 1px solid rgba(49, 50, 68, 0.5); /* Surface0 */
-    border-radius: 16px;
-    margin: 10px 10px 10px 5px; /* Gap layout */
-    padding: 20px;
 }
 
 /* Art Frame */
@@ -50,7 +49,12 @@ headerbar windowhandle {
     border-radius: 12px;
     padding: 0;
     border: 1px solid #cba6f7;
-    overflow: hidden;
+}
+
+.art-frame-mini {
+    border-radius: 8px;
+    border: 1px solid rgba(203, 166, 247, 0.4);
+    margin: 5px;
 }
 
 .art-frame button {
@@ -60,94 +64,102 @@ headerbar windowhandle {
 
 /* Sidebar Grid - FlowBox */
 .station-card {
-    background-color: rgba(49, 50, 68, 0.4); /* Surface0 */
+    background-color: rgba(49, 50, 68, 0.4);
     border-radius: 12px;
-    padding: 8px; /* Reduced padding */
-    transition: all 0.2s cubic-bezier(0.25, 0.8, 0.25, 1);
+    padding: 8px;
     border: 1px solid transparent;
 }
 
 .station-card:hover {
-    background-color: rgba(69, 71, 90, 0.6); /* Surface1 */
-    transform: translateY(-2px);
-    box-shadow: 0 4px 8px rgba(0,0,0,0.2);
-    border-color: rgba(203, 166, 247, 0.3); /* Mauve hint */
-}
-
-.station-card:active {
-    transform: scale(0.98);
-}
-
-.station-icon {
-    border-radius: 8px; /* Round the icon slightly */
-    /* GtkImage doesn't support border-radius directly usually, relies on clip or mask. 
-       If this doesn't work, it's fine. */
+    background-color: rgba(69, 71, 90, 0.6);
+    border-color: rgba(203, 166, 247, 0.3);
 }
 
 .station-label {
     color: #cdd6f4;
-    font-size: 24px; /* Massive Text */
-    font-weight: 900; /* Extra Bold */
-    margin-top: 2px;
-    line-height: 1.1;
+    font-size: 14px;
+    font-weight: 700;
+    margin-top: 4px;
 }
 
 /* Navigation Buttons in Footer */
 .nav-btn-compact {
-    background-color: rgba(30, 30, 46, 0.6); /* Darker base */
-    color: #cba6f7; /* Mauve */
+    background-color: rgba(30, 30, 46, 0.6);
+    color: #cba6f7;
     font-size: 16px;
     font-weight: bold;
     border-radius: 12px;
     border: 1px solid rgba(203, 166, 247, 0.2);
-    min-height: 40px; /* Half height */
+    min-height: 40px;
     margin-top: 5px;
 }
 
 .nav-btn-compact:hover {
     background-color: rgba(203, 166, 247, 0.2);
     border-color: #cba6f7;
-    box-shadow: 0 0 10px rgba(203, 166, 247, 0.2);
 }
 
 .nav-btn-compact:disabled {
-    color: #585b70; /* Surface2 */
+    color: #585b70;
     background-color: rgba(30, 30, 46, 0.3);
     border-color: transparent;
-    box-shadow: none;
 }
-
-/* List Rows - Pill Style (REMOVED - now using Grid) */
-/* .boxed-list { ... } */
 
 /* Text & Labels */
 .track-title {
-    color: #f5c2e7; /* Pink */
+    color: #f5c2e7;
     font-weight: 900;
-    font-size: 16px; /* Smaller for split view */
-    text-shadow: 0 2px 5px rgba(245, 194, 231, 0.2);
+    font-size: 18px;
+    margin-bottom: 2px;
+}
+
+.track-title-hero {
+    color: #f5c2e7;
+    font-weight: 900;
+    font-size: 30px;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 .station-name {
     background-color: rgba(137, 180, 250, 0.15);
     color: #89b4fa;
     font-weight: bold;
-    font-size: 11px;
+    font-size: 13px;
     padding: 2px 8px;
     border-radius: 100px;
+}
+
+.station-name-compact {
+    color: #89b4fa;
+    font-weight: bold;
+    font-size: 16px;
+    opacity: 0.9;
+}
+
+.floating-track-info {
+    background-color: rgba(30, 30, 46, 0.6);
+    padding: 20px 30px;
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.floating-track-info picture {
+    min-width: 120px;
+    max-width: 120px;
+    min-height: 120px;
+    max-height: 120px;
 }
 
 /* Buttons */
 button {
     border-radius: 10px;
-    font-size: 16px; /* Nerd Font Icon Size */
+    font-size: 16px;
 }
 
 button.flat {
     background: transparent;
     color: #bac2de;
     border: none;
-    box-shadow: none;
 }
 
 button.flat:hover {
@@ -155,17 +167,23 @@ button.flat:hover {
     color: #cdd6f4;
 }
 
+.recording-active {
+    color: #f38ba8;
+}
+
+.scanning-art {
+    border-color: #f5c2e7;
+}
+
+.timer-active {
+    color: #f9e2af;
+}
+
 button.suggested-action {
     background: linear-gradient(135deg, #cba6f7 0%, #f5c2e7 100%);
     color: #1e1e2e;
-    font-size: 20px; /* Bigger play icon */
+    font-size: 20px;
     border-radius: 100px;
-    box-shadow: 0 4px 15px rgba(203, 166, 247, 0.3);
-}
-
-button.suggested-action:hover {
-    transform: scale(1.05);
-    box-shadow: 0 6px 20px rgba(203, 166, 247, 0.5);
 }
 
 /* Sliders */
@@ -183,7 +201,16 @@ scale highlight {
 slider {
     min-height: 16px;
     min-width: 16px;
-    border-radius: 50%;
-    box-shadow: none;
-    background-color: #f5c2e7; 
+    border-radius: 20px;
+    background-color: #f5c2e7;
+}
+
+.dim-label {
+    opacity: 0.6;
+    font-size: 12px;
+    color: #9399b2;
+    margin-left: 5px;
+    font-weight: bold;
+    text-transform: uppercase;
+    letter-spacing: 1px;
 }
